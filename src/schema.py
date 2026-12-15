@@ -21,7 +21,6 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Any
 
-from .config import Settings, get_settings
 from .db import dataset_meta, execute_sql
 from .ingest import TABLE
 
@@ -126,20 +125,12 @@ def _distinct(column: str) -> list[str]:
 @lru_cache(maxsize=4)
 def get_catalog(refresh_token: int = 0, db_path_str: str = "") -> Catalog:
     """Build (and cache) the dataset catalogue."""
-    settings: Settings = get_settings()
     meta = dataset_meta()
     as_of_raw = meta.get("as_of") or datetime.now().isoformat(timespec="seconds")
     try:
         as_of = datetime.fromisoformat(as_of_raw)
     except ValueError:
         as_of = datetime.now()
-
-    month_start = as_of.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    if month_start.month == 12:
-        next_month = month_start.replace(year=month_start.year + 1, month=1)
-    else:
-        next_month = month_start.replace(month=month_start.month + 1)
-    month_end = next_month - timedelta(days=1)
 
     week_start = as_of - timedelta(days=as_of.weekday())
     week_start = week_start.replace(hour=0, minute=0, second=0, microsecond=0)

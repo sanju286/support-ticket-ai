@@ -62,7 +62,6 @@ def test_authorizer_blocks_writes_even_if_validation_is_bypassed():
     """Second layer: the SQLite authorizer itself refuses anything but reads."""
     from src.db import _connect_readonly
 
-    settings_query = "file:{}?mode=ro".format
     conn = _connect_readonly(__import__("src.config", fromlist=["get_settings"]).get_settings().db_path)
     try:
         with pytest.raises(sqlite3.DatabaseError):

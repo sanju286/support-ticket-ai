@@ -27,11 +27,11 @@ from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 import pandas as pd
 
-from .config import DATA_DIR, Settings, get_settings
+from .config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 

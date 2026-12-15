@@ -30,7 +30,7 @@ import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Callable, Iterable
+from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
@@ -237,7 +237,6 @@ def _outlier_detector(
 
     if peer_grouped:
         keys = ["category", "priority"]
-        sizes = working.groupby(keys)["ticket_id"].transform("size")
         # Small peer groups are statistically useless; score them globally instead.
         global_z = robust_zscore(working[column])
         peer_z = working.groupby(keys, group_keys=False)[column].transform(

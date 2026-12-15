@@ -6,7 +6,6 @@ import pandas as pd
 import pytest
 
 from src.ingest import (
-    COLUMN_ALIASES,
     REQUIRED_COLUMNS,
     build_database,
     clean,
