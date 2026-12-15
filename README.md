@@ -109,7 +109,7 @@ pytest -q               # 84 tests
 | 1 | **Ingest the CSV and make it queryable** | `src/ingest.py` — reads CSV **or** XLSX, maps documented column aliases, coerces types, validates, de-duplicates, adds 14 derived columns, materialises a SQLite table with indexes. Idempotent and fingerprint-driven. | `python run.py ingest` |
 | 2 | **Answer natural-language questions** | `src/nl_query.py` — LLM → JSON `{sql, reasoning, chart}` → 4 guards → read-only execution → grounded sentence + rows. Self-corrects once, then falls back to the deterministic planner. | `POST /query` |
 | 3 | **Detect and flag anomalies** | `src/anomalies.py` — 9 detectors (SLA breaches, stale backlog, robust-z duration outliers, impossible timestamps, per-agent outliers, speed/quality mismatch, missing ratings). Structured findings with severity, evidence, ticket IDs and a recommended action. | `GET /anomalies` |
-| 4 | **REST API *and* a minimal UI** | `src/api.py` (8 endpoints, OpenAPI docs) **and** `ui/streamlit_app.py` (4-tab dashboard). The UI is a pure API client — no SQL or statistics in it. | `python run.py` |
+| 4 | **REST API *and* a minimal UI** | `src/api.py` (9 endpoints, OpenAPI docs) **and** `ui/streamlit_app.py` (4-tab dashboard). The UI is a pure API client — no SQL or statistics in it. | `python run.py` |
 
 ---
 
