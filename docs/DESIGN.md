@@ -33,7 +33,7 @@ queries":
 |---|---|---|---|
 | **Intent classifier** → templated SQL | No. Fails the moment the question is phrased outside the training set | Silent: routes to the nearest intent and answers a different question | Rejected |
 | **Function calling / tool use** → pre-built query functions | Partially | Every new question shape needs a new tool; a 3B local model calls tools unreliably | Rejected |
-| **Free-form text-to-SQL** with validation | Yes | Can emit invalid, unsafe or subtly-wrong SQL | **Chosen**, with four guards and a deterministic fallback |
+| **Free-form text-to-SQL** with validation | Yes | Can emit invalid, unsafe or subtly-wrong SQL | **Chosen**, with five guards and a deterministic fallback |
 
 Text-to-SQL is the only option that composes. The cost is that correctness can no
 longer be assumed — which is why roughly a third of the NL pipeline is validation

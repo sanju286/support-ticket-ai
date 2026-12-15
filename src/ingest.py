@@ -555,7 +555,7 @@ def build_database(
     fingerprint = _source_fingerprint(source)
     meta = read_meta(db_path)
     if not force and meta.get("fingerprint") == fingerprint and db_path.exists():
-        logger.info("Database is up to date (%s rows) — skipping rebuild.", meta.get("row_count"))
+        logger.info("Database is up to date (%s rows) - skipping rebuild.", meta.get("row_count"))
         return IngestReport(
             source=str(source),
             rows_in=int(meta.get("row_count", 0)),

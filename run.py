@@ -28,6 +28,16 @@ HOST = os.environ.get("API_HOST", "127.0.0.1")
 API_PORT = int(os.environ.get("API_PORT", "8000"))
 UI_PORT = int(os.environ.get("UI_PORT", "8501"))
 
+# Console output stays pure ASCII: a redirected stream on Windows defaults to
+# cp1252/cp437, where characters such as an arrow raise UnicodeEncodeError and
+# would kill the launcher. "errors=replace" is belt-and-braces for anything that
+# slips through from a third-party library.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except (AttributeError, OSError, ValueError):
+        pass
+
 BANNER = r"""
   ____                       _     _____ _ _      _      _____       _   _
  / ___| _   _ _ __  _ __  ___| |_  |_   _(_) ___| | __ |_   _|__ __| |_(_) ___
@@ -35,7 +45,7 @@ BANNER = r"""
   ___) | |_| | |_) | |_) \__ \ |_    | | | | (__|   <    | |  __/ (_| | |  __/
  |____/ \__,_| .__/| .__/|___/\__|   |_| |_|\___|_|\_\   |_|\___|\__,_|_|\___|
              |_|   |_|
-  Support Ticket Intelligence — LLM-powered analytics over 500 support tickets
+  Support Ticket Intelligence - LLM-powered analytics over 500 support tickets
 """
 
 
@@ -58,7 +68,7 @@ def _spawn(args: list[str], label: str) -> subprocess.Popen:
         env=_python_env(),
         creationflags=creationflags,
     )
-    print(f"  → {label} started (pid {process.pid})")
+    print(f"  -> {label} started (pid {process.pid})")
     return process
 
 
@@ -97,6 +107,25 @@ def _shutdown(processes: list[subprocess.Popen]) -> None:
             process.kill()
 
 
+def _port_in_use(host: str, port: int) -> bool:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.4)
+        return sock.connect_ex((host, port)) == 0
+
+
+def _require_free_port(port: int, env_var: str) -> bool:
+    """Fail fast with an actionable message instead of a uvicorn bind error."""
+    if not _port_in_use(HOST, port):
+        return True
+    print(f"  ! Port {port} on {HOST} is already in use.")
+    print("    Stop the other process, or pick a different port. For example:")
+    print(f'      PowerShell:  $env:{env_var}="{port + 100}"; python run.py')
+    print(f'      bash:        {env_var}={port + 100} python run.py')
+    return False
+
+
 def command_ingest() -> int:
     from src.ingest import build_database
 
@@ -117,6 +146,8 @@ def command_ingest() -> int:
 
 
 def command_api() -> int:
+    if not _require_free_port(API_PORT, "API_PORT"):
+        return 2
     args = [
         sys.executable,
         "-m",
@@ -128,11 +159,13 @@ def command_api() -> int:
         str(API_PORT),
         "--reload",
     ]
-    print(f"  API   → http://{HOST}:{API_PORT}/docs")
+    print(f"  API   -> http://{HOST}:{API_PORT}/docs")
     return subprocess.call(args, cwd=str(PROJECT_ROOT), env=_python_env())
 
 
 def command_ui() -> int:
+    if not _require_free_port(UI_PORT, "UI_PORT"):
+        return 2
     args = [
         sys.executable,
         "-m",
@@ -150,18 +183,22 @@ def command_ui() -> int:
         "--theme.base",
         "light",
     ]
-    print(f"  UI    → http://{HOST}:{UI_PORT}")
+    print(f"  UI    -> http://{HOST}:{UI_PORT}")
     return subprocess.call(args, cwd=str(PROJECT_ROOT), env=_python_env())
 
 
 def command_all(open_browser: bool = True) -> int:
     print(BANNER)
-    print("  Preparing dataset…")
+    if not _require_free_port(API_PORT, "API_PORT"):
+        return 2
+    if not _require_free_port(UI_PORT, "UI_PORT"):
+        return 2
+    print("  Preparing dataset...")
     try:
         from src.ingest import ensure_database
 
         report = ensure_database()
-        print(f"  → {report.rows_out} tickets indexed (as of {report.as_of})")
+        print(f"  -> {report.rows_out} tickets indexed (as of {report.as_of})")
     except Exception as exc:
         print(f"  ! Ingest failed: {exc}")
         print("  ! Place support_tickets.csv (or the .xlsx) in ./data/ and retry.")
@@ -169,7 +206,7 @@ def command_all(open_browser: bool = True) -> int:
 
     processes: list[subprocess.Popen] = []
     try:
-        print("\n  Starting services…")
+        print("\n  Starting services...")
         processes.append(
             _spawn(
                 [
@@ -217,8 +254,8 @@ def command_all(open_browser: bool = True) -> int:
         api_url = f"http://{HOST}:{API_PORT}/docs"
         ui_url = f"http://{HOST}:{UI_PORT}"
         print()
-        print(f"  ✔ API docs : {api_url}")
-        print(f"  ✔ Dashboard: {ui_url}")
+        print(f"  [ok] API docs : {api_url}")
+        print(f"  [ok] Dashboard: {ui_url}")
         print("\n  Press Ctrl+C to stop both services.\n")
 
         if open_browser:
@@ -236,7 +273,7 @@ def command_all(open_browser: bool = True) -> int:
                     return code or 1
             time.sleep(1.5)
     except KeyboardInterrupt:
-        print("\n  Stopping…")
+        print("\n  Stopping...")
         return 0
     finally:
         _shutdown(processes)

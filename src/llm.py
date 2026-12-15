@@ -303,6 +303,11 @@ _cached_provider: LLMProvider | None = None
 _cached_at: float = 0.0
 _cached_key: str = ""
 
+_status_lock = threading.Lock()
+_cached_status: list[dict[str, Any]] | None = None
+_cached_status_at: float = 0.0
+_cached_status_key: str = ""
+
 
 def _build(settings: Settings, name: str) -> LLMProvider | None:
     factory = _PROVIDERS.get(name)
@@ -331,7 +336,7 @@ def get_llm(settings: Settings | None = None, force_refresh: bool = False) -> LL
 
         resolved: LLMProvider | None = None
         if settings.llm_provider == "none":
-            logger.info("LLM_PROVIDER=none — using the deterministic planner only.")
+            logger.info("LLM_PROVIDER=none - using the deterministic planner only.")
         elif settings.llm_provider == "auto":
             for name in _AUTO_ORDER:
                 candidate = _build(settings, name)
@@ -355,25 +360,49 @@ def get_llm(settings: Settings | None = None, force_refresh: bool = False) -> LL
     if resolved:
         logger.info("LLM backend: %s (%s)", resolved.name, resolved.model)
     else:
-        logger.warning("No LLM backend reachable — falling back to the deterministic planner.")
+        logger.warning("No LLM backend reachable - falling back to the deterministic planner.")
     return resolved
 
 
 def provider_status(settings: Settings | None = None) -> list[dict[str, Any]]:
-    """Availability of every backend, for ``GET /health``."""
+    """Availability of every backend, for ``GET /health``.
+
+    The probes are cached for :data:`_PROBE_TTL_S`; without that, every health
+    poll from the dashboard re-reads Ollama's tag list and re-resolves the model
+    name, which costs about a second per request and floods the log.
+    """
+    global _cached_status, _cached_status_at, _cached_status_key
+
     settings = settings or get_settings()
-    statuses: list[dict[str, Any]] = []
-    for name in _AUTO_ORDER:
-        provider = _build(settings, name)
-        if provider is None:  # pragma: no cover
-            continue
-        try:
-            available = provider.is_available()
-        except Exception as exc:  # pragma: no cover - defensive
-            available = False
-            logger.debug("Availability probe failed for %s: %s", name, exc)
-        statuses.append({**provider.info(), "available": available})
-    return statuses
+    cache_key = (
+        f"{settings.llm_provider}|{settings.ollama_model}|{settings.groq_model}"
+        f"|{settings.hf_model}|{settings.ollama_base_url}"
+    )
+
+    with _status_lock:
+        if (
+            _cached_status is not None
+            and cache_key == _cached_status_key
+            and (time.monotonic() - _cached_status_at) < _PROBE_TTL_S
+        ):
+            return [dict(item) for item in _cached_status]
+
+        statuses: list[dict[str, Any]] = []
+        for name in _AUTO_ORDER:
+            provider = _build(settings, name)
+            if provider is None:  # pragma: no cover
+                continue
+            try:
+                available = provider.is_available()
+            except Exception as exc:  # pragma: no cover - defensive
+                available = False
+                logger.debug("Availability probe failed for %s: %s", name, exc)
+            statuses.append({**provider.info(), "available": available})
+
+        _cached_status = [dict(item) for item in statuses]
+        _cached_status_at = time.monotonic()
+        _cached_status_key = cache_key
+        return [dict(item) for item in _cached_status]
 
 
 # ---------------------------------------------------------------------------

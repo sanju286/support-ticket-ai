@@ -205,7 +205,13 @@ def _compose_answer(result: QueryResult, question: str) -> str:
     metric = _humanise(result.columns[1]) if len(result.columns) > 1 else "value"
 
     if result.row_count == 1:
-        return f"{_format_value(first[0])} has {metric} of {_format_value(first[1])}."
+        subject = str(first[0])
+        question_text = (question or "").lower()
+        if _DESC_RE.search(question_text):
+            return f"{subject} has the highest {metric} ({_format_value(first[1])})."
+        if _ASC_RE.search(question_text):
+            return f"{subject} has the lowest {metric} ({_format_value(first[1])})."
+        return f"{subject} - {metric}: {_format_value(first[1])}."
 
     numeric_rows = [row for row in result.rows if _is_number(row[1])]
     if not numeric_rows:
@@ -345,6 +351,66 @@ def _direction_mismatch(question: str, sql: str) -> str | None:
     return None
 
 
+def _top_level_words(clause: str) -> set[str]:
+    """Lower-cased words in *clause* that sit outside parentheses and literals."""
+    words: set[str] = set()
+    buffer: list[str] = []
+    depth = 0
+    quote: str | None = None
+
+    def _flush() -> None:
+        if buffer and depth == 0:
+            words.add("".join(buffer).lower())
+        buffer.clear()
+
+    for char in clause:
+        if quote is not None:
+            if char == quote:
+                quote = None
+            continue
+        if char in "'\"":
+            _flush()
+            quote = char
+        elif char == "(":
+            _flush()
+            depth += 1
+        elif char == ")":
+            _flush()
+            depth = max(0, depth - 1)
+        elif char.isalnum() or char == "_":
+            buffer.append(char)
+        else:
+            _flush()
+    _flush()
+    return words
+
+
+def _ambiguous_boolean_logic(sql: str) -> str | None:
+    """Detect a WHERE clause that mixes AND and OR without parentheses.
+
+    SQLite binds AND tighter than OR, so ``a = 1 AND b > 2 OR c IS NULL``
+    means ``(a = 1 AND b > 2) OR c IS NULL``. A model that writes that "normally"
+    means ``a = 1 AND (b > 2 OR c IS NULL)``, and the resulting count is wrong
+    without any visible symptom: every other guard passes.
+    """
+    match = re.search(
+        r"\bwhere\b(.*?)(?:\bgroup\s+by\b|\border\s+by\b|\blimit\b|$)",
+        sql.lower(),
+        re.S,
+    )
+    if not match:
+        return None
+    words = _top_level_words(match.group(1))
+    if "and" in words and "or" in words:
+        return (
+            "The WHERE clause mixes AND and OR without parentheses. SQLite binds AND "
+            "tighter than OR, so 'a = 1 AND b > 2 OR c IS NULL' means "
+            "'(a = 1 AND b > 2) OR c IS NULL'. Wrap each group in parentheses, e.g. "
+            "'a = 1 AND (b > 2 OR b IS NULL)'."
+        )
+    return None
+
+
 def _allowed_numbers(result: QueryResult) -> set[float]:
     allowed: set[float] = {float(result.row_count), float(len(result.columns))}
     for row in result.rows:
@@ -450,6 +516,10 @@ def _run_llm_path(
             mismatch = _direction_mismatch(question, str(sql))
             if mismatch:
                 raise QueryError(f"The sort direction is wrong. {mismatch}")
+
+            ambiguous = _ambiguous_boolean_logic(str(sql))
+            if ambiguous:
+                raise QueryError(f"The WHERE logic is ambiguous. {ambiguous}")
 
             started = time.perf_counter()
             result = execute_sql(str(sql), max_rows=max_rows, settings=settings)

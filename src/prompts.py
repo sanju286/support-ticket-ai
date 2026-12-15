@@ -44,6 +44,7 @@ RULES
 13. Add ONLY the filters the question asks for. Do not invent a WHERE condition, a GROUP BY or an ORDER BY that the question does not require. "Which agent has the lowest average rating?" is a whole-table aggregation — no category, priority or status filter belongs in it.
 14. "Show me …" means list rows; "how many" means COUNT; "which/what …" with a superlative means ORDER BY … LIMIT 1.
 15. Sort direction: slowest / longest / highest / most / worst / largest → ORDER BY … DESC. fastest / shortest / lowest / least / fewest / smallest → ORDER BY … ASC.
+16. When a WHERE mixes AND and OR, wrap every group in parentheses. SQLite binds AND tighter than OR, so "a AND b OR c" means "(a AND b) OR c"; write "a AND (b OR c)" instead.
 """
 
 

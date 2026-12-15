@@ -83,7 +83,7 @@ Every path is exercised by the same tests, and the API tells you which one answe
 
 A demo that dies because a model is not pulled, rate-limited, or returns malformed JSON is not production-grade. So the system ships a **deterministic NL→SQL planner** (`src/fallback_planner.py`) that covers the vocabulary an operations team actually uses — counts, averages, rankings, time windows, priority/category/status/agent filters, percentage questions.
 
-It is used in three situations: no LLM available at all, the LLM's SQL fails twice, or the LLM silently narrows the question (see [guards](#the-four-guards)). It is honest about itself: the response says `path: "fallback"` with a warning, so nobody mistakes a rule-based answer for a model output.
+It is used in three situations: no LLM available at all, the LLM's SQL fails twice, or the LLM silently narrows the question (see [guards](#the-five-guards)). It is honest about itself: the response says `path: "fallback"` with a warning, so nobody mistakes a rule-based answer for a model output.
 
 ```bash
 # run with no LLM involved at all
@@ -107,7 +107,7 @@ pytest -q               # 84 tests
 | # | Requirement | Implementation | Try it |
 |---|---|---|---|
 | 1 | **Ingest the CSV and make it queryable** | `src/ingest.py` — reads CSV **or** XLSX, maps documented column aliases, coerces types, validates, de-duplicates, adds 14 derived columns, materialises a SQLite table with indexes. Idempotent and fingerprint-driven. | `python run.py ingest` |
-| 2 | **Answer natural-language questions** | `src/nl_query.py` — LLM → JSON `{sql, reasoning, chart}` → 4 guards → read-only execution → grounded sentence + rows. Self-corrects once, then falls back to the deterministic planner. | `POST /query` |
+| 2 | **Answer natural-language questions** | `src/nl_query.py` — LLM → JSON `{sql, reasoning, chart}` → 5 guards → read-only execution → grounded sentence + rows. Self-corrects once, then falls back to the deterministic planner. | `POST /query` |
 | 3 | **Detect and flag anomalies** | `src/anomalies.py` — 9 detectors (SLA breaches, stale backlog, robust-z duration outliers, impossible timestamps, per-agent outliers, speed/quality mismatch, missing ratings). Structured findings with severity, evidence, ticket IDs and a recommended action. | `GET /anomalies` |
 | 4 | **REST API *and* a minimal UI** | `src/api.py` (9 endpoints, OpenAPI docs) **and** `ui/streamlit_app.py` (4-tab dashboard). The UI is a pure API client — no SQL or statistics in it. | `python run.py` |
 
@@ -188,16 +188,17 @@ question
    └─ response with provenance: provider, path, attempts, confidence, timings, SQL
 ```
 
-### The four guards
+### The five guards
 
 Because the LLM writes the SQL, the SQL is treated as untrusted input.
 
 1. **Static validation** (`db.validate_sql`) — exactly one statement; must start with `SELECT`/`WITH`; no DDL/DML/`PRAGMA`/`ATTACH`; no comments; no statement chaining; table references must be in the allow-list (CTE aliases permitted). String literals are stripped before the keyword scan so `'System login failure after update'` does not trip the `UPDATE` rule.
 2. **SQLite authorizer + `mode=ro` + `PRAGMA query_only`** — the engine itself refuses any action that is not a read of `tickets`/`_meta`. Even if validation were bypassed, `DELETE` fails at the storage layer. Verified by `tests/test_db_safety.py`.
-3. **Semantic guards** — two checks that catch what valid SQL cannot:
-   - **Unsupported filters.** The model silently narrows questions: asked *"How many unresolved High or Critical tickets are older than 24 hours?"* it returned **34** instead of **80**, having invented `created_month = '2024-03'`. Every filtered column must be justified by a word in the question (`created_month` ← "month", "march", "this", "quarter"…). Unjustified filters trigger a repair.
-   - **Sort direction.** Asked for the *slowest* category, a model that emits `ORDER BY … ASC` returns the *fastest* one — plausible and completely wrong. Direction words are matched with word boundaries (`"slowest"` must not be read as `"lowest"`).
-4. **Resource caps** — `MAX_RESULT_ROWS` on the cursor, a wall-clock guard via `set_progress_handler`, and a hard query timeout.
+3. **Unsupported filters.** The model silently narrows questions: asked *"How many unresolved High or Critical tickets are older than 24 hours?"* it returned **34** instead of **80**, having invented `created_month = '2024-03'`. Every filtered column must be justified by a word in the question (`created_month` ← "month", "march", "this", "quarter"…). Unjustified filters trigger a repair.
+4. **Sort direction.** Asked for the *slowest* category, a model that emits `ORDER BY … ASC` returns the *fastest* one — plausible and completely wrong. Direction words are matched with word boundaries (`"slowest"` must not be read as `"lowest"`).
+5. **Boolean precedence.** SQLite binds AND tighter than OR, so `a AND b OR c` means `(a AND b) OR c`. A plan like `priority = 'Critical' AND x IS NULL OR x > 12` silently counts every ticket with `x > 12`, whatever its priority. A WHERE clause that mixes AND and OR without parentheses is rejected and repaired.
+
+Plus **resource caps**: `MAX_RESULT_ROWS` on the cursor, a wall-clock guard via `set_progress_handler`, and a hard query timeout.
 
 Finally, **numeric grounding**: the optional commentary is parsed for figures, dates and IDs are stripped, and every remaining number must match a value the database actually returned (within rounding tolerance). Ungrounded text is dropped and the response says so. On the 3B local model this fires regularly — which is exactly why it exists.
 
@@ -253,7 +254,7 @@ All outputs below are captured from a live run against `llama3.2:3b` via Ollama.
 
 ```json
 {
-  "answer": "AGT-01 has resolved tickets of 16.",
+  "answer": "AGT-01 has the highest resolved tickets (16).",
   "sql": "SELECT agent_id, COUNT(*) AS resolved_tickets FROM tickets WHERE is_resolved = 1 AND created_month = '2024-03' GROUP BY agent_id ORDER BY resolved_tickets DESC, agent_id ASC LIMIT 1",
   "rows": [["AGT-01", 16]]
 }
@@ -319,7 +320,7 @@ Top finding, verbatim from the report:
 
 ```json
 {
-  "answer": "AGT-08 has average customer rating of 3.48.",
+  "answer": "AGT-08 has the lowest average customer rating (3.48).",
   "sql": "SELECT agent_id, ROUND(AVG(customer_rating), 2) AS avg_rating, COUNT(customer_rating) AS rated_tickets FROM tickets GROUP BY agent_id HAVING COUNT(customer_rating) >= 5 ORDER BY avg_rating ASC LIMIT 1",
   "rows": [["AGT-08", 3.48, 25]]
 }
@@ -341,7 +342,7 @@ The unsupported-filter guard caught the model adding `created_month = '2024-03'`
 
 ```bash
 $ python -c "from src.nl_query import answer_question; print(answer_question('Which agent resolved the most tickets this month?', use_llm=False).to_dict()['answer'])"
-AGT-01 has ticket count of 16.
+AGT-01 has the highest ticket count (16).
 ```
 
 ---
@@ -440,7 +441,7 @@ pytest -q          # 84 passed
 | `tests/test_db_safety.py` | 15 hostile statements rejected; the authorizer blocks writes even when validation is bypassed; row cap; bound parameters |
 | `tests/test_fallback_planner.py` | All five sample queries from the brief, ranking direction, synonym handling, out-of-scope refusal, end-to-end answers |
 | `tests/test_anomalies.py` | MAD z-score on constant/null/single-outlier series, each detector against the real data, report contract, filtering, determinism |
-| `tests/test_llm_guards.py` | Unsupported filters, sort-direction contradictions, numeric grounding |
+| `tests/test_llm_guards.py` | Unsupported filters, sort-direction contradictions, AND/OR precedence, numeric grounding |
 | `tests/test_api.py` | Every endpoint, status codes, secret redaction, routing, pagination |
 
 The suite needs no API key, no network and no model — the LLM path is covered by unit-testing its guards, and the deterministic path is covered end to end.
@@ -469,7 +470,7 @@ Copy `.env.example` to `.env` and override anything. Every value has a working d
 
 Being explicit about these is part of the deliverable.
 
-1. **A 3B local model is not GPT-4.** It occasionally misreads domain-specific terms. Observed during testing: *"How many tickets were reopened?"* returned the resolved count, because "reopened" has no column and the model guessed instead of declining. Mitigations are layered (8 few-shot examples, strict JSON contract, four guards, one repair attempt, deterministic fallback) but they reduce rather than eliminate this class of error. **With `llama3.1:8b` or a Groq 70B model, accuracy improves markedly** — try `OLLAMA_MODEL=llama3.1:8b`.
+1. **A 3B local model is not GPT-4.** It occasionally misreads domain-specific terms. Observed during testing: *"How many tickets were reopened?"* returned the resolved count, because "reopened" has no column and the model guessed instead of declining. Mitigations are layered (8 few-shot examples, strict JSON contract, five guards, one repair attempt, deterministic fallback) but they reduce rather than eliminate this class of error. For instance the unparenthesised `a AND b OR c` WHERE mix that silently counts the wrong population is caught by the boolean-precedence guard (see the repaired example in section 6.3). **With `llama3.1:8b` or a Groq 70B model, accuracy improves markedly** — try `OLLAMA_MODEL=llama3.1:8b`.
 2. **Latency.** On CPU-only hardware, `llama3.2:3b` takes 8–20 s per question (the first call includes model load). The API is synchronous by design — the brief's workload is low-volume and a threadpool is simpler and more debuggable than a queue. For production I would stream or make it async.
 3. **The `as_of` anchor is a deliberate simplification.** "This week" means the week ending 2024-03-30. For a live ticket system the anchor becomes `now()` — one config change — but for a frozen snapshot, anchoring to `now()` would make every relative-period query return zero rows.
 4. **Text-to-SQL ceiling.** Questions needing window functions across arbitrary partitions, or reasoning over `issue_summary` free text ("which complaints sound angriest?"), are out of reach. Free-text questions need a semantic index over `issue_summary` — a natural next step, deliberately not bolted on as a half-working vector search.
